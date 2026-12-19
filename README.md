@@ -48,7 +48,8 @@ temperature drop versus the day before, pressure change, wind and rain.
 
 - **Wind, temperature, pressure:** [Open-Meteo](https://open-meteo.com/) hourly forecast.
 - **Elevation:** [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (USGS 3DEP in the US, about 7 m pixels).
-- **Woods, fields, wetlands, fence rows, creeks, roads, trails, parking, buildings, public-area names:** OpenStreetMap through the [Overpass API](https://overpass-api.de/).
+- **Woods, brush, grass, crops, water, buildings:** [Esri / Impact Observatory 10 m land cover](https://livingatlas.arcgis.com/landcoverexplorer) from Sentinel-2 satellite imagery, yearly.
+- **Fence rows, creeks, roads, trails, parking, buildings, public-area names:** OpenStreetMap through the [Overpass API](https://overpass-api.de/).
 - **Place search:** [Photon](https://photon.komoot.io/) (OpenStreetMap data).
 - **Sunrise, sunset, legal light:** [SunCalc](https://github.com/mourner/suncalc).
 - **Basemaps:** Esri World Imagery, USGS Topo, OpenStreetMap.
