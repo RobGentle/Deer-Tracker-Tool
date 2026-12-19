@@ -9,6 +9,10 @@ Built for Illinois first, but the data sources cover the whole US.
 
 ## Using it
 
+Open **https://robgentle.github.io/Deer-Tracker-Tool/** on your phone or computer (add it to
+your home screen for one-tap access). It redeploys automatically on every merge to `main`.
+
+
 1. Open the page and type the name of your public land into the search box (for example
    "Rice Lake State Fish and Wildlife Area"), or type coordinates. Pick a result to zoom
    there. If the whole area fits, you can tap **Use this whole area** as your box.
