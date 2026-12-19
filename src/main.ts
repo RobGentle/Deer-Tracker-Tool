@@ -1,8 +1,10 @@
 import "leaflet/dist/leaflet.css";
 import "./style.css";
 import L from "leaflet";
-import { analyze, MAX_AREA_KM2, type Analysis } from "./analyze";
-import { bboxAreaKm2, type BBox } from "./model/grid";
+import { analyze, areaCheck, MAX_AREA_KM2, type Analysis } from "./analyze";
+import { bboxAreaKm2, type LatLon } from "./model/grid";
+import { boxToRings, decodeRings, encodeRings, ringsAreaKm2, simplifyRings, type Rings } from "./model/area";
+import { fetchBoundary } from "./data/osm";
 import { compass, type Sit } from "./model/score";
 import { localIso, sunTimes } from "./model/movement";
 import { RAMPS, rampCss, renderLayer } from "./ui/heatmap";
@@ -35,130 +37,200 @@ L.control.layers({ Satellite: satWithLabels, Topo: topo, Streets: streets }, und
 L.control.scale({ imperial: true, metric: false }).addTo(map);
 
 // ---------- State ----------
-let box: BBox | null = null;
-let boxRect: L.Rectangle | null = null;
+let area: Rings | null = null;
+let areaPoly: L.Polygon | null = null;
 let handles: L.Marker[] = [];
 let overlay: L.ImageOverlay | null = null;
 let spotLayer = L.layerGroup().addTo(map);
 let last: Analysis | null = null;
 let running: AbortController | null = null;
 
-// ---------- Box drawing ----------
-const drawBtn = $<HTMLButtonElement>("draw-btn");
-const mapEl = $("map");
-let drawing = false;
+const AREA_STYLE: L.PolylineOptions = { color: "#ffd23f", weight: 2, fillOpacity: 0.05, interactive: false };
+const IDLE_HINT = "Search for your public land, or zoom to it. Then draw the area you want to hunt: a <b>box</b>, or a <b>shape</b> that follows the boundary.";
 
-function setDrawing(on: boolean) {
-  drawing = on;
-  mapEl.classList.toggle("drawing", on);
-  drawBtn.textContent = on ? "Cancel" : box ? "Redraw box" : "Draw box";
-  if (on) {
-    map.dragging.disable();
-    $("area-hint").innerHTML = "Drag across the map to draw your box.";
-    collapsePanelOnMobile();
-  } else {
-    map.dragging.enable();
-  }
+// ---------- Drawing: box (drag) or shape (tap points) ----------
+const drawBtn = $<HTMLButtonElement>("draw-btn");
+const shapeBtn = $<HTMLButtonElement>("shape-btn");
+const shapeBar = $("shape-bar");
+const mapEl = $("map");
+let mode: "box" | "shape" | null = null;
+
+function setMode(m: typeof mode) {
+  if (mode === "shape") endShape(false);
+  mode = m;
+  mapEl.classList.toggle("drawing", m === "box");
+  mapEl.classList.toggle("shaping", m === "shape");
+  drawBtn.textContent = m === "box" ? "Cancel" : "Draw box";
+  shapeBtn.textContent = m === "shape" ? "Cancel" : "Draw shape";
+  if (m === "box") map.dragging.disable();
+  else map.dragging.enable();
+  if (m === "box") $("area-hint").innerHTML = "Drag across the map to draw your box.";
+  if (m === "shape") startShape();
+  if (m) collapsePanelOnMobile();
 }
 
-drawBtn.addEventListener("click", () => setDrawing(!drawing));
+drawBtn.addEventListener("click", () => setMode(mode === "box" ? null : "box"));
+shapeBtn.addEventListener("click", () => setMode(mode === "shape" ? null : "shape"));
 
+// Box: drag a rectangle.
 let dragStart: L.LatLng | null = null;
+let dragRect: L.Rectangle | null = null;
 mapEl.addEventListener("pointerdown", (e) => {
-  if (!drawing || (e.target as HTMLElement).closest(".leaflet-control")) return;
+  if (mode !== "box" || (e.target as HTMLElement).closest(".leaflet-control")) return;
   e.preventDefault();
   mapEl.setPointerCapture(e.pointerId);
   dragStart = map.mouseEventToLatLng(e);
-  setBox(L.latLngBounds(dragStart, dragStart), false);
+  dragRect?.remove();
+  dragRect = L.rectangle(L.latLngBounds(dragStart, dragStart), AREA_STYLE).addTo(map);
 });
 mapEl.addEventListener("pointermove", (e) => {
-  if (!drawing || !dragStart) return;
-  setBox(L.latLngBounds(dragStart, map.mouseEventToLatLng(e)), false);
+  if (mode !== "box" || !dragStart || !dragRect) return;
+  dragRect.setBounds(L.latLngBounds(dragStart, map.mouseEventToLatLng(e)));
 });
 mapEl.addEventListener("pointerup", (e) => {
-  if (!drawing || !dragStart) return;
-  const end = map.mouseEventToLatLng(e);
-  const b = L.latLngBounds(dragStart, end);
+  if (mode !== "box" || !dragStart) return;
+  const b = L.latLngBounds(dragStart, map.mouseEventToLatLng(e));
   dragStart = null;
+  dragRect?.remove();
+  dragRect = null;
   const px = map.latLngToContainerPoint(b.getNorthWest()).distanceTo(map.latLngToContainerPoint(b.getSouthEast()));
-  setDrawing(false);
-  if (px < 12) {
-    clearBox();
-    return;
-  }
-  setBox(b, true);
+  setMode(null);
+  if (px < 12) return onAreaChanged();
+  setArea(boxToRings({ south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() }));
   expandPanel();
 });
 
-function setBox(b: L.LatLngBounds, final: boolean) {
-  if (final && placeOutline) {
+// Shape: tap points, tap the first point (or Finish) to close.
+let shapePts: L.LatLng[] = [];
+let shapeLine: L.Polyline | null = null;
+let shapeDots = L.layerGroup();
+
+function startShape() {
+  shapePts = [];
+  shapeLine = L.polyline([], { color: "#ffd23f", weight: 2, dashArray: "6 6", interactive: false }).addTo(map);
+  shapeDots.addTo(map);
+  shapeBar.hidden = false;
+  updateShapeBar();
+  map.on("click", onShapeClick);
+}
+
+function onShapeClick(e: L.LeafletMouseEvent) {
+  if (shapePts.length >= 3) {
+    const first = map.latLngToContainerPoint(shapePts[0]);
+    if (first.distanceTo(e.containerPoint) < 22) return finishShape();
+  }
+  shapePts.push(e.latlng);
+  redrawShape();
+}
+
+function redrawShape() {
+  shapeLine?.setLatLngs(shapePts);
+  shapeDots.clearLayers();
+  shapePts.forEach((p, k) => {
+    const dot = L.marker(p, {
+      icon: L.divIcon({ className: k === 0 ? "shape-dot first" : "shape-dot", iconSize: k === 0 ? [22, 22] : [14, 14] }),
+      interactive: k === 0,
+      keyboard: false,
+    });
+    if (k === 0) dot.on("click", (ev) => { L.DomEvent.stop(ev); if (shapePts.length >= 3) finishShape(); });
+    dot.addTo(shapeDots);
+  });
+  updateShapeBar();
+}
+
+function updateShapeBar() {
+  const n = shapePts.length;
+  $("shape-hint").textContent =
+    n === 0 ? "Tap the map to place the first corner." : n < 3 ? `${n} point${n > 1 ? "s" : ""}. Keep tapping along the boundary.` : `${n} points. Tap the first point or Finish to close.`;
+  $<HTMLButtonElement>("shape-undo").disabled = n === 0;
+  $<HTMLButtonElement>("shape-finish").disabled = n < 3;
+}
+
+$("shape-undo").addEventListener("click", () => { shapePts.pop(); redrawShape(); });
+$("shape-finish").addEventListener("click", () => finishShape());
+$("shape-cancel").addEventListener("click", () => setMode(null));
+
+function endShape(_keep: boolean) {
+  map.off("click", onShapeClick);
+  shapeLine?.remove();
+  shapeLine = null;
+  shapeDots.clearLayers();
+  shapeDots.remove();
+  shapeBar.hidden = true;
+}
+
+function finishShape() {
+  const ring: LatLon[] = shapePts.map((p) => [p.lat, p.lng]);
+  endShape(true);
+  mode = null;
+  setMode(null);
+  if (ring.length >= 3) setArea([ring]);
+  expandPanel();
+}
+
+// ---------- The hunt area ----------
+function setArea(rings: Rings) {
+  if (placeOutline) {
     placeOutline.remove();
     placeOutline = null;
     placeList.hidden = true;
   }
-  box = { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() };
-  if (!boxRect) boxRect = L.rectangle(b, { color: "#ffd23f", weight: 2, fillOpacity: 0.05, interactive: false }).addTo(map);
-  else boxRect.setBounds(b);
-  if (final) {
-    placeHandles();
-    onBoxChanged();
-  }
+  area = rings;
+  areaPoly?.remove();
+  areaPoly = L.polygon(rings, AREA_STYLE).addTo(map);
+  placeHandles();
+  onAreaChanged();
 }
 
+/** Draggable points on each corner, so any shape (or box) can be nudged to the boundary. */
 function placeHandles() {
   handles.forEach((h) => h.remove());
   handles = [];
-  if (!box) return;
+  if (!area || area.length !== 1 || area[0].length > 60) return;
   const icon = L.divIcon({ className: "corner-handle", iconSize: [22, 22] });
-  const corners: [number, number][] = [
-    [box.north, box.west],
-    [box.south, box.east],
-  ];
-  corners.forEach((c, k) => {
-    const m = L.marker(c, { draggable: true, icon, keyboard: true, title: "Drag to resize" }).addTo(map);
+  area[0].forEach((pt, k) => {
+    const m = L.marker(pt, { draggable: true, icon, keyboard: true, title: "Drag to adjust" }).addTo(map);
     m.on("drag", () => {
-      const other = handles[1 - k].getLatLng();
-      setBox(L.latLngBounds(m.getLatLng(), other), false);
+      if (!area) return;
+      const ll = m.getLatLng();
+      area[0][k] = [ll.lat, ll.lng];
+      areaPoly?.setLatLngs(area);
     });
-    m.on("dragend", () => onBoxChanged());
+    m.on("dragend", () => onAreaChanged());
     handles.push(m);
   });
 }
 
-function clearBox() {
-  box = null;
-  boxRect?.remove();
-  boxRect = null;
+function clearArea() {
+  area = null;
+  areaPoly?.remove();
+  areaPoly = null;
   handles.forEach((h) => h.remove());
   handles = [];
   clearResults();
-  onBoxChanged();
+  onAreaChanged();
 }
-$("clear-btn").addEventListener("click", clearBox);
+$("clear-btn").addEventListener("click", clearArea);
 
-function onBoxChanged() {
+function onAreaChanged() {
   const info = $("area-info");
   const analyzeBtn = $<HTMLButtonElement>("analyze-btn");
-  $("clear-btn").hidden = !box;
-  drawBtn.textContent = box ? "Redraw box" : "Draw box";
-  if (!box) {
+  $("clear-btn").hidden = !area;
+  if (!area) {
     info.hidden = true;
     analyzeBtn.disabled = true;
-    $("area-hint").innerHTML = "Search for your public land, or zoom to it. Then tap <b>Draw box</b> and drag across the area you want to hunt.";
+    $("area-hint").innerHTML = IDLE_HINT;
     history.replaceState(null, "", location.pathname + location.search);
     return;
   }
-  const km2 = bboxAreaKm2(box);
-  const acres = km2 * 247.105;
-  const tooBig = km2 > MAX_AREA_KM2;
+  const problem = areaCheck(area);
+  const acres = Math.round(ringsAreaKm2(area) * 247.105).toLocaleString();
   info.hidden = false;
-  info.classList.toggle("error", tooBig);
-  info.textContent = tooBig
-    ? `${Math.round(acres).toLocaleString()} acres is too big. Keep it under ${Math.round(MAX_AREA_KM2 * 247.105).toLocaleString()} acres.`
-    : `${Math.round(acres).toLocaleString()} acres selected. Drag the yellow corners to adjust.`;
-  analyzeBtn.disabled = tooBig;
-  $("area-hint").textContent = "Box set. Pick your sit below.";
-  history.replaceState(null, "", `#box=${[box.south, box.west, box.north, box.east].map((v) => v.toFixed(5)).join(",")}`);
+  info.classList.toggle("error", !!problem);
+  info.textContent = problem ?? `${acres} acres selected.${handles.length ? " Drag the yellow points to adjust." : ""}`;
+  analyzeBtn.disabled = !!problem;
+  $("area-hint").textContent = "Area set. Pick your sit below.";
+  history.replaceState(null, "", `#area=${encodeRings(area)}`);
 }
 
 // ---------- Search / locate ----------
@@ -197,21 +269,39 @@ $("goto-form").addEventListener("submit", async (e) => {
   }
 });
 
-placeList.addEventListener("click", (e) => {
+placeList.addEventListener("click", async (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-k]");
   if (btn) goToPlace(places[Number(btn.dataset.k)]);
-  if ((e.target as HTMLElement).id === "use-place-box" && placeOutline) {
-    const b = placeOutline.getBounds();
-    placeOutline.remove();
-    placeOutline = null;
-    placeList.hidden = true;
-    setBox(b, true);
+  const use = (e.target as HTMLElement).closest<HTMLButtonElement>("#use-place-box");
+  if (use && pickedPlace) {
+    const p = pickedPlace;
+    use.disabled = true;
+    use.textContent = "Loading boundary…";
+    let rings: Rings | null = null;
+    if (p.osm) {
+      try {
+        rings = simplifyRings(await fetchBoundary(p.osm.type, p.osm.id), 400);
+      } catch {
+        rings = null;
+      }
+    }
+    if (!rings?.length && p.bbox) rings = boxToRings(p.bbox);
+    if (!rings?.length) return;
+    const problem = areaCheck(rings);
+    if (problem) {
+      use.textContent = "Too big to use whole";
+      $("place-note").textContent = `${problem} Draw a box or shape over the part you want to hunt.`;
+      return;
+    }
+    setArea(rings);
   }
 });
 
+let pickedPlace: Place | null = null;
 function goToPlace(p: Place) {
   placeOutline?.remove();
   placeOutline = null;
+  pickedPlace = p;
   if (!p.bbox) {
     placeList.hidden = true;
     map.setView([p.lat, p.lon], 15);
@@ -220,16 +310,12 @@ function goToPlace(p: Place) {
   const b = L.latLngBounds([p.bbox.south, p.bbox.west], [p.bbox.north, p.bbox.east]);
   const sheet = isMobile() ? panel.getBoundingClientRect().height : 0;
   map.fitBounds(b, { paddingTopLeft: [20, 20], paddingBottomRight: [20, 20 + sheet], maxZoom: 16 });
+  placeOutline = L.rectangle(b, { color: "#ffd23f", weight: 2, dashArray: "6 6", fill: false, interactive: false }).addTo(map);
   const km2 = bboxAreaKm2(p.bbox);
-  if (km2 <= MAX_AREA_KM2) {
-    placeOutline = L.rectangle(b, { color: "#ffd23f", weight: 2, dashArray: "6 6", fill: false, interactive: false }).addTo(map);
-    placeList.innerHTML = `<li class="place-pick"><b>${esc(p.name)}</b>
-      <small>${Math.round(km2 * 247.105).toLocaleString()} acres. Use the whole area, or draw a smaller box inside it.</small>
-      <button type="button" id="use-place-box" class="primary">Use this whole area</button></li>`;
-  } else {
-    placeList.innerHTML = `<li class="place-pick"><b>${esc(p.name)}</b>
-      <small>Too big to score at once (${Math.round(km2 * 247.105).toLocaleString()} acres). Draw a box over the part you want to hunt.</small></li>`;
-  }
+  const fits = km2 <= MAX_AREA_KM2 * 2.5;
+  placeList.innerHTML = `<li class="place-pick"><b>${esc(p.name)}</b>
+    <small id="place-note">${fits ? `Use the whole ${p.osm ? "boundary" : "area"}, or draw a box or shape inside it.` : `Too big to score at once (about ${Math.round(km2 * 247.105).toLocaleString()} acres). Draw a box or shape over the part you want to hunt.`}</small>
+    ${fits ? `<button type="button" id="use-place-box" class="primary">Use the whole ${p.osm ? "boundary" : "area"}</button>` : ""}</li>`;
 }
 
 $("locate-btn").addEventListener("click", () => {
@@ -269,7 +355,7 @@ function setStatus(msg: string, error = false) {
 }
 
 $("analyze-btn").addEventListener("click", async () => {
-  if (!box) return;
+  if (!area) return;
   running?.abort();
   running = new AbortController();
   const btn = $<HTMLButtonElement>("analyze-btn");
@@ -281,7 +367,7 @@ $("analyze-btn").addEventListener("click", async () => {
       ? undefined
       : { fromDeg: Number(windSelect.value), mph: Number($<HTMLInputElement>("mph-input").value) || 0 };
   try {
-    last = await analyze({ box, date: dateInput.value, sit, windOverride, onProgress: (m) => setStatus(m), signal: running.signal });
+    last = await analyze({ area, date: dateInput.value, sit, windOverride, onProgress: (m) => setStatus(m), signal: running.signal });
     setStatus("");
     showResults(last, sit);
   } catch (e) {
@@ -317,7 +403,7 @@ function showResults(a: Analysis, sit: Sit) {
     <div class="cond">
       <div class="wind"><span class="arrow" style="transform: rotate(${arrowRot}deg)" aria-hidden="true">↑</span>
         <div><b>${compass(wind.fromDeg)} wind, ${Math.round(wind.mph)} mph</b>
-        <small>${wind.source === "forecast" ? `forecast for your ${sit} sit` : "set by you"}</small></div></div>
+        <small>${wind.source === "forecast" ? `forecast for your ${sit} sit` : wind.source === "manual" ? "set by you" : "assumed, no forecast"}</small></div></div>
       ${a.tempF != null ? `<div><b>${Math.round(a.tempF)}°F</b><small>during the sit</small></div>` : ""}
       <div><b>${fmtTime(sit === "morning" ? sun.legalStart : sun.sunset)}</b>
         <small>${sit === "morning" ? `legal light (sunrise ${fmtTime(sun.sunrise)})` : `sunset (legal until ${fmtTime(sun.legalEnd)})`}</small></div>
@@ -329,10 +415,10 @@ function showResults(a: Analysis, sit: Sit) {
   if (a.landCoverYear) notes.push(`Woods, brush and fields come from ${a.landCoverYear} satellite land cover (10 m), plus OpenStreetMap.`);
   $("notes").innerHTML = notes.map((n) => `<p class="note">${esc(n)}</p>`).join("");
   drawLayer();
-  if (boxRect) {
-    // Keep the box clear of the bottom sheet on phones.
+  if (areaPoly) {
+    // Keep the area clear of the bottom sheet on phones.
     const sheet = isMobile() ? panel.getBoundingClientRect().height : 0;
-    map.fitBounds(boxRect.getBounds(), { paddingTopLeft: [20, 20], paddingBottomRight: [20, 20 + sheet] });
+    map.fitBounds(areaPoly.getBounds(), { paddingTopLeft: [20, 20], paddingBottomRight: [20, 20 + sheet] });
   }
 }
 
@@ -370,7 +456,7 @@ function renderSpots(a: Analysis) {
   spotLayer.clearLayers();
   const list = $("spots");
   if (!a.result.spots.length) {
-    list.innerHTML = `<li class="empty">No good ground spots found in this box. Try a bigger box or one with more woods and fields.</li>`;
+    list.innerHTML = `<li class="empty">No good ground spots found in this area. Try a bigger area or one with more woods and fields.</li>`;
     return;
   }
   list.innerHTML = a.result.spots
@@ -458,7 +544,7 @@ function drawLayer() {
     opacity: Number($<HTMLInputElement>("opacity-input").value),
     className: "heat",
   }).addTo(map);
-  boxRect?.bringToFront();
+  areaPoly?.bringToFront();
   legend.innerHTML = `<div class="legend"><span>${info.low}</span><span class="ramp" style="background:${rampCss(RAMPS[info.ramp])}"></span><span>${info.high}</span></div>`;
 }
 $("layer-picker").addEventListener("change", drawLayer);
@@ -481,11 +567,16 @@ function expandPanel() {
 toggle.addEventListener("click", () => (panel.classList.contains("collapsed") ? expandPanel() : collapsePanelOnMobile()));
 panel.addEventListener("transitionend", () => map.invalidateSize());
 
-// ---------- Restore a box from the link ----------
-const m = location.hash.match(/box=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/);
-if (m) {
-  const [s, w, n, e] = m.slice(1).map(Number);
-  const b = L.latLngBounds([s, w], [n, e]);
-  setBox(b, true);
-  map.fitBounds(b, { padding: [20, 20] });
+// ---------- Restore the area from the link ----------
+const fromHash = (() => {
+  const a = location.hash.match(/area=([^&]+)/);
+  if (a) return decodeRings(decodeURIComponent(a[1]));
+  const m = location.hash.match(/box=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/);
+  if (!m) return null;
+  const [south, west, north, east] = m.slice(1).map(Number);
+  return boxToRings({ south, west, north, east });
+})();
+if (fromHash) {
+  setArea(fromHash);
+  map.fitBounds(areaPoly!.getBounds(), { padding: [20, 20] });
 }

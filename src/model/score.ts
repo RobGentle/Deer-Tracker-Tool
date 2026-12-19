@@ -23,6 +23,7 @@ import {
   normalize,
   boxMean,
   type BBox,
+  type LatLon,
 } from "./grid";
 import type { Terrain } from "./terrain";
 import type { Feature, FeatureKind } from "../data/osm";
@@ -33,8 +34,10 @@ export type Season = "early" | "rut" | "late";
 
 export interface ScoreInput {
   grid: Grid;
-  /** The box the hunter drew; spots are only picked inside it. */
+  /** Bounding box of the hunt area. */
   box: BBox;
+  /** The shape the hunter drew (even-odd rings). Spots are only picked inside it; defaults to `box`. */
+  area?: LatLon[][];
   features: Feature[];
   terrain: Terrain;
   windFromDeg: number;
@@ -366,6 +369,8 @@ export function score(input: ScoreInput): ScoreResult {
 
   // ---------- Ground blind score ----------
   const inBox = new Uint8Array(n);
+  const areaMask = grid.field();
+  if (input.area) burnPolygon(grid, input.area, 1, areaMask);
   const built = new Uint8Array(n);
   const stand = grid.field();
   const safety = grid.field();
@@ -373,7 +378,9 @@ export function score(input: ScoreInput): ScoreResult {
   const calm = input.windMph < 3;
   for (let i = 0; i < n; i++) {
     const [lat, lon] = grid.cellCenter(i);
-    inBox[i] = lat <= box.north && lat >= box.south && lon >= box.west && lon <= box.east ? 1 : 0;
+    inBox[i] = input.area
+      ? areaMask[i] > 0 ? 1 : 0
+      : lat <= box.north && lat >= box.south && lon >= box.west && lon <= box.east ? 1 : 0;
     // Illinois: no hunting within 300 ft (~92 m) of an occupied building without permission.
     built[i] = dBuilt[i] < 92 ? 1 : 0;
     if (!inBox[i] || built[i] || water[i]) continue;

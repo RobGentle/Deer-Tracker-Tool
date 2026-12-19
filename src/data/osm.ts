@@ -179,6 +179,39 @@ export function parseOverpass(json: { elements: OsmElement[] }): Feature[] {
   return out;
 }
 
+/** Outline rings of one OpenStreetMap way or relation (e.g. a state park boundary). */
+export async function fetchBoundary(type: "way" | "relation", id: number, signal?: AbortSignal): Promise<LatLon[][]> {
+  const q = `[out:json][timeout:30];${type}(${Math.trunc(id)});out geom;`;
+  let lastErr: unknown;
+  for (const url of OVERPASS_URLS) {
+    try {
+      const res = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q), signal,
+        headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      if (!res.ok) throw new Error(`Map data server answered ${res.status}`);
+      const rings = boundaryRings((await res.json()) as { elements: OsmElement[] });
+      if (!rings.length) throw new Error("No outline found for that place");
+      return rings;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      lastErr = e;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+export function boundaryRings(json: { elements: OsmElement[] }): LatLon[][] {
+  const el = json.elements?.[0];
+  if (!el) return [];
+  if (el.type === "way") {
+    const pts = toLatLon(el.geometry);
+    return pts.length > 3 ? [pts] : [];
+  }
+  const parts = (el.members ?? [])
+    .filter((m) => m.type === "way" && (m.role === "outer" || m.role === "inner" || m.role === ""))
+    .map((m) => toLatLon(m.geometry));
+  return stitchRings(parts).filter((r) => r.length > 3);
+}
+
 export async function fetchFeatures(b: BBox, signal?: AbortSignal): Promise<Feature[]> {
   const body = "data=" + encodeURIComponent(buildQuery(b));
   let lastErr: unknown;
