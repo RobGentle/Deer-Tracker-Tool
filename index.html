@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#2f3a2a" />
+    <title>Deer Spot Finder</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="map" aria-label="Map"></div>
+
+      <aside id="panel" aria-label="Controls and results">
+        <button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-body">
+          <span class="grip" aria-hidden="true"></span>
+          <span id="panel-title">Deer Spot Finder</span>
+        </button>
+        <div id="panel-body">
+          <section class="step" id="step-area">
+            <h2><span class="num">1</span> Pick your hunt area</h2>
+            <p class="hint" id="area-hint">Tap <b>Draw box</b>, then drag across the public land you want to hunt.</p>
+            <div class="row">
+              <button id="draw-btn" type="button" class="primary">Draw box</button>
+              <button id="locate-btn" type="button" title="Center the map on your location">My location</button>
+              <button id="clear-btn" type="button" hidden>Clear</button>
+            </div>
+            <form id="goto-form" class="row">
+              <input id="goto-input" type="text" inputmode="decimal" placeholder="Jump to: 39.8, -89.6" aria-label="Jump to coordinates" />
+              <button type="submit">Go</button>
+            </form>
+            <p id="area-info" class="info" hidden></p>
+          </section>
+
+          <section class="step" id="step-sit">
+            <h2><span class="num">2</span> When are you hunting?</h2>
+            <div class="row">
+              <label class="field">Date <input id="date-input" type="date" /></label>
+              <div class="seg" role="radiogroup" aria-label="Sit">
+                <label><input type="radio" name="sit" value="morning" /> Morning</label>
+                <label><input type="radio" name="sit" value="evening" /> Evening</label>
+              </div>
+            </div>
+            <div class="row">
+              <label class="field">Wind
+                <select id="wind-select">
+                  <option value="forecast">Use forecast</option>
+                  <option value="0">From N</option>
+                  <option value="45">From NE</option>
+                  <option value="90">From E</option>
+                  <option value="135">From SE</option>
+                  <option value="180">From S</option>
+                  <option value="225">From SW</option>
+                  <option value="270">From W</option>
+                  <option value="315">From NW</option>
+                </select>
+              </label>
+              <label class="field" id="mph-field" hidden>mph <input id="mph-input" type="number" min="0" max="40" value="8" /></label>
+            </div>
+            <button id="analyze-btn" type="button" class="primary big" disabled>Find my best spots</button>
+            <p id="status" class="info" role="status" aria-live="polite"></p>
+          </section>
+
+          <section id="results" hidden>
+            <div id="conditions"></div>
+            <div id="movement"></div>
+            <h2>Top 5 ground spots</h2>
+            <ol id="spots"></ol>
+            <div id="notes"></div>
+            <h3>Map layer</h3>
+            <div class="seg wrap" id="layer-picker" role="radiogroup" aria-label="Map layer">
+              <label><input type="radio" name="layer" value="stand" checked /> Spot score</label>
+              <label><input type="radio" name="layer" value="bedding" /> Bedding</label>
+              <label><input type="radio" name="layer" value="food" /> Food</label>
+              <label><input type="radio" name="layer" value="travel" /> Travel</label>
+              <label><input type="radio" name="layer" value="pressure" /> Pressure</label>
+              <label><input type="radio" name="layer" value="none" /> Off</label>
+            </div>
+            <div id="legend"></div>
+            <label class="field">Heat map opacity <input id="opacity-input" type="range" min="0.2" max="1" step="0.05" value="0.75" /></label>
+            <p class="fine">
+              Scores are relative to the rest of your box, built from mapped woods, fields, roads, terrain and the forecast.
+              Map data can be out of date: confirm boundaries, that the ground is public and open to hunting, and the site's
+              rules with the Illinois DNR before you go. No hunting within 300 ft of an occupied building without permission;
+              spots that close are left out.
+            </p>
+          </section>
+        </div>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
