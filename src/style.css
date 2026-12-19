@@ -13,7 +13,7 @@
 }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
-#app { display: flex; }
+#app { display: flex; position: relative; }
 #map { flex: 1; height: 100%; background: #dfe3d8; }
 #map.drawing, #map.drawing .leaflet-interactive { cursor: crosshair !important; touch-action: none; }
 
@@ -136,3 +136,14 @@ button.big { width: 100%; margin-top: 8px; padding: 12px; font-size: 16px; }
 .place-results .muted { padding: 10px 12px; font-size: 14px; color: var(--muted); }
 .place-pick { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .place-pick button { align-self: flex-start; }
+
+#map.shaping { cursor: crosshair; }
+.shape-bar {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1100;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 25%); display: flex; flex-direction: column; gap: 6px;
+  width: min(92vw, 360px); font-size: 14px;
+}
+.shape-bar .row { margin: 0; }
+.shape-dot { background: #ffd23f; border: 2px solid #1f2419; border-radius: 50%; }
+.shape-dot.first { border-width: 3px; box-shadow: 0 0 0 3px rgb(255 210 63 / 50%); }

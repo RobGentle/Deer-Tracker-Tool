@@ -16,15 +16,20 @@ your home screen for one-tap access). It redeploys automatically on every merge 
 1. Open the page and type the name of your public land into the search box (for example
    "Rice Lake State Fish and Wildlife Area"), or type coordinates. Pick a result to zoom
    there. If the whole area fits, you can tap **Use this whole area** as your box.
-2. Tap **Draw box** and drag across the area you want to hunt (up to about 15 sq mi).
-   Drag the yellow corners to adjust.
+2. Draw the area you want to hunt (up to about 15 sq mi):
+   - **Draw box:** drag across the map.
+   - **Draw shape:** tap points along the boundary, then tap the first point (or **Finish**)
+     to close it. **Undo** removes the last point.
+   - From a search result, **Use the whole boundary** pulls the park's real outline from OpenStreetMap.
+
+   Drag the yellow points to adjust any shape. Only ground inside the shape is scored.
 3. Pick the date and **Morning** or **Evening**. Leave wind on **Use forecast**, or
    pick a wind by hand to see how spots change.
 4. Tap **Find my best spots**. Each spot shows coordinates (copy or open in Google
    Maps), which way to face, the nearest road or parking, and the winds that work there.
 5. Switch the map layer to see what drives the score: bedding, food, travel and pressure.
 
-The box is saved in the page link, so you can bookmark an area and rerun it the night
+The area is saved in the page link, so you can bookmark it and rerun it the night
 before each hunt.
 
 ## How spots are scored

@@ -9,6 +9,14 @@
   <body>
     <div id="app">
       <div id="map" aria-label="Map"></div>
+      <div id="shape-bar" class="shape-bar" hidden role="toolbar" aria-label="Draw shape">
+        <span id="shape-hint"></span>
+        <div class="row">
+          <button id="shape-undo" type="button">Undo</button>
+          <button id="shape-finish" type="button" class="primary">Finish</button>
+          <button id="shape-cancel" type="button">Cancel</button>
+        </div>
+      </div>
 
       <aside id="panel" aria-label="Controls and results">
         <button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-body">
@@ -18,11 +26,12 @@
         <div id="panel-body">
           <section class="step" id="step-area">
             <h2><span class="num">1</span> Pick your hunt area</h2>
-            <p class="hint" id="area-hint">Search for your public land, or zoom to it. Then tap <b>Draw box</b> and drag across the area you want to hunt.</p>
+            <p class="hint" id="area-hint">Search for your public land, or zoom to it. Then draw the area you want to hunt: a <b>box</b>, or a <b>shape</b> that follows the boundary.</p>
             <div class="row">
               <button id="draw-btn" type="button" class="primary">Draw box</button>
-              <button id="locate-btn" type="button" title="Center the map on your location">My location</button>
+              <button id="shape-btn" type="button" class="primary">Draw shape</button>
               <button id="clear-btn" type="button" hidden>Clear</button>
+              <button id="locate-btn" type="button" title="Center the map on your location">My location</button>
             </div>
             <form id="goto-form" class="row" role="search">
               <input id="goto-input" type="search" enterkeyhint="search" autocomplete="off"

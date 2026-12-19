@@ -14,6 +14,8 @@ export interface Place {
   lon: number;
   /** Outline extent when the place is an area (park, forest, lake, town). */
   bbox?: BBox;
+  /** OpenStreetMap object, for fetching the real boundary. */
+  osm?: { type: "way" | "relation"; id: number };
 }
 
 /** "39.8, -89.6" or "39.8 -89.6" -> [lat, lon], else null. */
@@ -78,7 +80,9 @@ export function parsePhoton(json: { features?: PhotonFeature[] }): Place[] {
     seen.add(key);
     const e = p.extent; // [minLon, maxLat, maxLon, minLat]
     const bbox = Array.isArray(e) && e.length === 4 ? { west: e[0], north: e[1], east: e[2], south: e[3] } : undefined;
-    out.push({ name, detail, lat, lon, bbox });
+    const t = String(p.osm_type);
+    const osm = (t === "W" || t === "R") && p.osm_id ? { type: t === "W" ? ("way" as const) : ("relation" as const), id: Number(p.osm_id) } : undefined;
+    out.push({ name, detail, lat, lon, bbox, osm });
   }
   return out;
 }
