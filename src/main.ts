@@ -326,6 +326,7 @@ function showResults(a: Analysis, sit: Sit) {
   renderMovement(a);
   renderSpots(a);
   const notes = [...a.warnings, ...a.result.notes];
+  if (a.landCoverYear) notes.push(`Woods, brush and fields come from ${a.landCoverYear} satellite land cover (10 m), plus OpenStreetMap.`);
   $("notes").innerHTML = notes.map((n) => `<p class="note">${esc(n)}</p>`).join("");
   drawLayer();
   if (boxRect) {
@@ -429,6 +430,7 @@ function highlightSpot(k: number) {
 // ---------- Layers ----------
 const LAYER_INFO: Record<string, { ramp: keyof typeof RAMPS; low: string; high: string; floor: number }> = {
   stand: { ramp: "orange", low: "Fair", high: "Best", floor: 0.2 },
+  cover: { ramp: "blue", low: "Thin cover", high: "Woods / thick brush", floor: 0.2 },
   bedding: { ramp: "blue", low: "Some cover", high: "Likely bedding", floor: 0.15 },
   food: { ramp: "blue", low: "Some food", high: "Best food", floor: 0.1 },
   travel: { ramp: "blue", low: "Some travel", high: "Heavy travel", floor: 0.15 },
@@ -446,7 +448,7 @@ function drawLayer() {
   }
   const info = LAYER_INFO[which];
   const { grid, result } = last;
-  const values = result.layers[which as "stand" | "bedding" | "food" | "travel" | "pressure"];
+  const values = result.layers[which as "stand" | "cover" | "bedding" | "food" | "travel" | "pressure"];
   const url = renderLayer(grid, values, RAMPS[info.ramp], {
     floor: info.floor,
     mask: which === "stand" ? (i) => result.layers.inBox[i] === 1 : undefined,

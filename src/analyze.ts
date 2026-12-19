@@ -6,6 +6,7 @@ import { score, seasonFor, type ScoreResult, type Sit } from "./model/score";
 import { rateDay, sitHours, sunTimes, type HourRating, type SunTimes } from "./model/movement";
 import { loadElevation } from "./data/elevation";
 import { fetchAreaNames, fetchFeatures } from "./data/osm";
+import { loadLandCover, type LandCover } from "./data/landcover";
 import { averageWind, fetchForecast, type Forecast } from "./data/weather";
 
 export const MAX_AREA_KM2 = 40; // about 15 square miles
@@ -31,6 +32,7 @@ export interface Analysis {
   forecast?: Forecast;
   areaNames: string[][];
   featureCount: number;
+  landCoverYear?: number;
   warnings: string[];
 }
 
@@ -53,8 +55,15 @@ export async function analyze(opts: AnalyzeOptions): Promise<Analysis> {
     warnings.push(`Elevation unavailable (${e.message}); scoring without terrain.`);
     return grid.field();
   });
-  const featuresP = fetchFeatures(grid.bbox, opts.signal);
-  const [forecast, elev, features] = await Promise.all([weatherP, elevP, featuresP]);
+  const landCoverP: Promise<LandCover | undefined> = loadLandCover(grid, opts.signal).catch((e) => {
+    warnings.push(`Satellite land cover unavailable (${e.message}), so woods and fields come only from OpenStreetMap.`);
+    return undefined;
+  });
+  const featuresP = fetchFeatures(grid.bbox, opts.signal).catch((e) => {
+    warnings.push(`${e.message}. Roads, trails and parking are missing, so pressure is underestimated.`);
+    return [];
+  });
+  const [forecast, elev, features, landCover] = await Promise.all([weatherP, elevP, featuresP, landCoverP]);
 
   const sun = sunTimes(date, center[0], center[1]);
   let wind: Analysis["wind"];
@@ -78,12 +87,12 @@ export async function analyze(opts: AnalyzeOptions): Promise<Analysis> {
   await new Promise((r) => setTimeout(r, 0));
   const terrain = analyzeTerrain(grid, elev);
   const month = Number(date.slice(5, 7));
-  const result = score({ grid, box, features, terrain, windFromDeg: wind.fromDeg, windMph: wind.mph, sit, month, tempF });
+  const result = score({ grid, box, features, terrain, windFromDeg: wind.fromDeg, windMph: wind.mph, sit, month, tempF, landCover });
 
   const hours = forecast ? rateDay(forecast, date, sun, seasonFor(month)) : [];
 
   progress("Looking up public land names…");
   const areaNames = await fetchAreaNames(result.spots.map((s) => [s.lat, s.lon]), opts.signal).catch(() => []);
 
-  return { grid, result, wind, tempF, sun, hours, forecast, areaNames, featureCount: features.length, warnings };
+  return { grid, result, wind, tempF, sun, hours, forecast, areaNames, featureCount: features.length, landCoverYear: landCover?.year, warnings };
 }

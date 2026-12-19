@@ -26,6 +26,7 @@ import {
 } from "./grid";
 import type { Terrain } from "./terrain";
 import type { Feature, FeatureKind } from "../data/osm";
+import type { LandCover } from "../data/landcover";
 
 export type Sit = "morning" | "evening";
 export type Season = "early" | "rut" | "late";
@@ -41,6 +42,8 @@ export interface ScoreInput {
   sit: Sit;
   month: number; // 1-12
   tempF?: number;
+  /** Satellite land cover; fills in the woods, brush and fields OpenStreetMap is missing. */
+  landCover?: LandCover;
 }
 
 export interface Layers {
@@ -176,6 +179,21 @@ export function score(input: ScoreInput): ScoreResult {
       if (k === "built") burnPoint(grid, p, 1, builtF);
     }
   }
+  // Satellite land cover: rural Illinois woods and brush are mostly missing from OpenStreetMap.
+  const lc = input.landCover;
+  const rangeland = grid.field();
+  if (lc) {
+    for (let i = 0; i < n; i++) {
+      const lcCover = clamp01(1.15 * (0.95 * lc.trees[i] + 0.85 * lc.flooded[i] + 0.55 * lc.rangeland[i]));
+      if (lcCover > cover[i]) cover[i] = lcCover;
+      const lcFood = lc.crops[i] * foodValue("farmland", season) + 0.5 * lc.rangeland[i] * foodValue("meadow", season);
+      if (lcFood > food[i]) food[i] = lcFood;
+      rangeland[i] = lc.rangeland[i];
+      if (lc.water[i] > 0.5) water[i] = 1;
+      // Mostly-built cells are houses, farmsteads and towns (a road is too narrow to fill half a cell).
+      if (lc.built[i] > 0.5) builtF[i] = 1;
+    }
+  }
   // Mapped woods take precedence over a field polygon that overlaps it.
   for (let i = 0; i < n; i++) {
     if (water[i]) {
@@ -188,13 +206,14 @@ export function score(input: ScoreInput): ScoreResult {
   // Food plots: small openings (< ~6 acres) mostly surrounded by cover are deer magnets.
   const coverFrac = boxMean(grid, cover, Math.max(1, Math.round(80 / cm)));
   const plotLimitCells = Math.max(2, Math.round(25_000 / (cm * cm)));
-  labelPatches(grid, food, foodIds, (sizeCells, cells) => {
+  const isOpening = (i: number) => (food[i] > 0 || rangeland[i] > 0.3) && cover[i] < 0.5 && !water[i] && !builtF[i];
+  labelPatches(grid, isOpening, foodIds, (sizeCells, cells) => {
     if (sizeCells > plotLimitCells) return;
     let around = 0;
     for (const i of cells) around += coverFrac[i];
     if (around / cells.length > 0.35)
       for (const i of cells) {
-        food[i] = Math.min(1, food[i] * 1.6 + 0.3);
+        food[i] = Math.min(1, Math.max(food[i], 0.4) * 1.6 + 0.3);
         plot[i] = 1;
       }
   });
@@ -265,7 +284,8 @@ export function score(input: ScoreInput): ScoreResult {
   const funnelTags = new Uint8Array(n); // bit flags for reasons
   for (let i = 0; i < n; i++) {
     if (water[i] || builtF[i]) continue;
-    const corridor = Math.sqrt(nearBed[i] * nearFood[i]);
+    // Mapped food can be missing (big timber, or fields the map doesn't know), so never zero it out.
+    const corridor = Math.sqrt(nearBed[i] * Math.max(nearFood[i], 0.15));
     const edge = dCover[i] <= 45 && dOpen[i] <= 45 ? 1 : 0;
     // A strip of cover with mostly open ground around it: fence rows, timber necks, creek strips.
     const pinch = cover[i] >= 0.5 && dOpen[i] <= 40 && coverWide[i] > 0.04 && coverWide[i] < 0.35 ? 1 : 0;
@@ -379,7 +399,7 @@ export function score(input: ScoreInput): ScoreResult {
   // ---------- Pick the top spots ----------
   const minSepM = 160;
   const order = Array.from({ length: n }, (_, i) => i)
-    .filter((i) => inBox[i] && stand[i] > 0.05)
+    .filter((i) => inBox[i] && stand[i] > 0.02)
     .sort((a, b) => stand[b] - stand[a]);
   const picked: number[] = [];
   for (const i of order) {
@@ -432,8 +452,15 @@ export function score(input: ScoreInput): ScoreResult {
   });
 
   if (tw < 0.15) notes.push("This area is nearly flat, so cover, fields and roads drive the scores more than terrain.");
-  if (features.filter((f) => COVER[f.kind]).length === 0)
-    notes.push("No woods or brush are mapped here, so bedding cover may be missing from the map. Check the satellite view.");
+  let coverCells = 0, boxCells = 0;
+  for (let i = 0; i < n; i++) if (inBox[i]) {
+    boxCells++;
+    if (cover[i] >= 0.5) coverCells++;
+  }
+  if (coverCells < boxCells * 0.02)
+    notes.push(lc
+      ? "There's very little woods or brush in this box, so deer likely bed outside it. Try a box that includes nearby timber."
+      : "Satellite land cover didn't load and no woods are mapped here, so bedding cover is probably missing. Try again in a minute.");
   if (calm) notes.push("Wind under 3 mph swirls. Thermals will carry your scent: downhill in the morning, uphill in the evening.");
   if (input.windMph > 20) notes.push("Strong wind (20+ mph) usually keeps deer bedded in sheltered spots.");
 
@@ -491,7 +518,7 @@ function nearestFoodCell(grid: Grid, food: Float32Array, i: number, rM: number):
 /** Finds connected patches of food cells (4-neighbour) and reports each one. */
 function labelPatches(
   grid: Grid,
-  food: Float32Array,
+  isMember: (i: number) => boolean,
   ids: Int32Array,
   onPatch: (sizeCells: number, cells: number[]) => void,
 ): void {
@@ -499,7 +526,7 @@ function labelPatches(
   let next = 0;
   const stack: number[] = [];
   for (let s = 0; s < rows * cols; s++) {
-    if (food[s] <= 0 || ids[s] >= 0) continue;
+    if (!isMember(s) || ids[s] >= 0) continue;
     const cells: number[] = [];
     ids[s] = next;
     stack.push(s);
@@ -508,7 +535,7 @@ function labelPatches(
       cells.push(i);
       const r = Math.floor(i / cols), c = i - r * cols;
       const nb = [r > 0 ? i - cols : -1, r < rows - 1 ? i + cols : -1, c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1];
-      for (const j of nb) if (j >= 0 && food[j] > 0 && ids[j] < 0) {
+      for (const j of nb) if (j >= 0 && isMember(j) && ids[j] < 0) {
         ids[j] = next;
         stack.push(j);
       }
