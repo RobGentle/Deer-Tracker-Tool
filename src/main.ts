@@ -6,8 +6,10 @@ import { bboxAreaKm2, type BBox } from "./model/grid";
 import { compass, type Sit } from "./model/score";
 import { localIso, sunTimes } from "./model/movement";
 import { RAMPS, rampCss, renderLayer } from "./ui/heatmap";
+import { parseCoords, searchPlaces, type Place } from "./data/geocode";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // ---------- Map ----------
 const map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([40.0, -89.2], 7);
@@ -89,6 +91,11 @@ mapEl.addEventListener("pointerup", (e) => {
 });
 
 function setBox(b: L.LatLngBounds, final: boolean) {
+  if (final && placeOutline) {
+    placeOutline.remove();
+    placeOutline = null;
+    placeList.hidden = true;
+  }
   box = { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() };
   if (!boxRect) boxRect = L.rectangle(b, { color: "#ffd23f", weight: 2, fillOpacity: 0.05, interactive: false }).addTo(map);
   else boxRect.setBounds(b);
@@ -137,7 +144,7 @@ function onBoxChanged() {
   if (!box) {
     info.hidden = true;
     analyzeBtn.disabled = true;
-    $("area-hint").innerHTML = "Tap <b>Draw box</b>, then drag across the public land you want to hunt.";
+    $("area-hint").innerHTML = "Search for your public land, or zoom to it. Then tap <b>Draw box</b> and drag across the area you want to hunt.";
     history.replaceState(null, "", location.pathname + location.search);
     return;
   }
@@ -154,13 +161,77 @@ function onBoxChanged() {
   history.replaceState(null, "", `#box=${[box.south, box.west, box.north, box.east].map((v) => v.toFixed(5)).join(",")}`);
 }
 
-// ---------- Jump to / locate ----------
-$("goto-form").addEventListener("submit", (e) => {
+// ---------- Search / locate ----------
+const placeList = $<HTMLUListElement>("place-results");
+let places: Place[] = [];
+let searching: AbortController | null = null;
+let placeOutline: L.Rectangle | null = null;
+
+$("goto-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const m = $<HTMLInputElement>("goto-input").value.match(/(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/);
-  if (!m) return setStatus("Type coordinates like 39.81, -89.65", true);
-  map.setView([Number(m[1]), Number(m[2])], 15);
+  const input = $<HTMLInputElement>("goto-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.blur(); // closes the phone keyboard
+  const coords = parseCoords(text);
+  if (coords) {
+    placeList.hidden = true;
+    map.setView(coords, 15);
+    return;
+  }
+  searching?.abort();
+  searching = new AbortController();
+  placeList.hidden = false;
+  placeList.innerHTML = `<li class="muted">Searching…</li>`;
+  try {
+    // Bias results toward what's on screen, or central Illinois at the start.
+    const c = map.getZoom() >= 9 ? map.getCenter() : L.latLng(40.0, -89.2);
+    places = await searchPlaces(text, [c.lat, c.lng], searching.signal);
+    placeList.innerHTML = places.length
+      ? places
+          .map((p, k) => `<li><button type="button" data-k="${k}"><b>${esc(p.name)}</b><small>${esc(p.detail)}</small></button></li>`)
+          .join("")
+      : `<li class="muted">No places found. Try adding the county or "IL".</li>`;
+  } catch (err) {
+    if (!searching.signal.aborted) placeList.innerHTML = `<li class="muted error">Search failed: ${esc(String((err as Error).message ?? err))}</li>`;
+  }
 });
+
+placeList.addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-k]");
+  if (btn) goToPlace(places[Number(btn.dataset.k)]);
+  if ((e.target as HTMLElement).id === "use-place-box" && placeOutline) {
+    const b = placeOutline.getBounds();
+    placeOutline.remove();
+    placeOutline = null;
+    placeList.hidden = true;
+    setBox(b, true);
+  }
+});
+
+function goToPlace(p: Place) {
+  placeOutline?.remove();
+  placeOutline = null;
+  if (!p.bbox) {
+    placeList.hidden = true;
+    map.setView([p.lat, p.lon], 15);
+    return;
+  }
+  const b = L.latLngBounds([p.bbox.south, p.bbox.west], [p.bbox.north, p.bbox.east]);
+  const sheet = isMobile() ? panel.getBoundingClientRect().height : 0;
+  map.fitBounds(b, { paddingTopLeft: [20, 20], paddingBottomRight: [20, 20 + sheet], maxZoom: 16 });
+  const km2 = bboxAreaKm2(p.bbox);
+  if (km2 <= MAX_AREA_KM2) {
+    placeOutline = L.rectangle(b, { color: "#ffd23f", weight: 2, dashArray: "6 6", fill: false, interactive: false }).addTo(map);
+    placeList.innerHTML = `<li class="place-pick"><b>${esc(p.name)}</b>
+      <small>${Math.round(km2 * 247.105).toLocaleString()} acres. Use the whole area, or draw a smaller box inside it.</small>
+      <button type="button" id="use-place-box" class="primary">Use this whole area</button></li>`;
+  } else {
+    placeList.innerHTML = `<li class="place-pick"><b>${esc(p.name)}</b>
+      <small>Too big to score at once (${Math.round(km2 * 247.105).toLocaleString()} acres). Draw a box over the part you want to hunt.</small></li>`;
+  }
+}
+
 $("locate-btn").addEventListener("click", () => {
   if (!navigator.geolocation) return setStatus("Location isn't available in this browser.", true);
   navigator.geolocation.getCurrentPosition(
@@ -236,7 +307,6 @@ const fmtTime = (d: Date) => {
   const [h, m] = localIso(d, areaOffsetSec).slice(11, 16).split(":").map(Number);
   return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 };
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 function showResults(a: Analysis, sit: Sit) {
   $("results").hidden = false;

@@ -18,16 +18,18 @@
         <div id="panel-body">
           <section class="step" id="step-area">
             <h2><span class="num">1</span> Pick your hunt area</h2>
-            <p class="hint" id="area-hint">Tap <b>Draw box</b>, then drag across the public land you want to hunt.</p>
+            <p class="hint" id="area-hint">Search for your public land, or zoom to it. Then tap <b>Draw box</b> and drag across the area you want to hunt.</p>
             <div class="row">
               <button id="draw-btn" type="button" class="primary">Draw box</button>
               <button id="locate-btn" type="button" title="Center the map on your location">My location</button>
               <button id="clear-btn" type="button" hidden>Clear</button>
             </div>
-            <form id="goto-form" class="row">
-              <input id="goto-input" type="text" inputmode="decimal" placeholder="Jump to: 39.8, -89.6" aria-label="Jump to coordinates" />
-              <button type="submit">Go</button>
+            <form id="goto-form" class="row" role="search">
+              <input id="goto-input" type="search" enterkeyhint="search" autocomplete="off"
+                placeholder="Search a place or 39.8, -89.6" aria-label="Search a place by name or coordinates" />
+              <button type="submit">Search</button>
             </form>
+            <ul id="place-results" class="place-results" hidden></ul>
             <p id="area-info" class="info" hidden></p>
           </section>
 

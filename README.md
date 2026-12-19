@@ -9,7 +9,9 @@ Built for Illinois first, but the data sources cover the whole US.
 
 ## Using it
 
-1. Open the page, then zoom to your public land (or type coordinates into **Jump to**).
+1. Open the page and type the name of your public land into the search box (for example
+   "Rice Lake State Fish and Wildlife Area"), or type coordinates. Pick a result to zoom
+   there. If the whole area fits, you can tap **Use this whole area** as your box.
 2. Tap **Draw box** and drag across the area you want to hunt (up to about 15 sq mi).
    Drag the yellow corners to adjust.
 3. Pick the date and **Morning** or **Evening**. Leave wind on **Use forecast**, or
@@ -43,6 +45,7 @@ temperature drop versus the day before, pressure change, wind and rain.
 - **Wind, temperature, pressure:** [Open-Meteo](https://open-meteo.com/) hourly forecast.
 - **Elevation:** [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (USGS 3DEP in the US, about 7 m pixels).
 - **Woods, fields, wetlands, fence rows, creeks, roads, trails, parking, buildings, public-area names:** OpenStreetMap through the [Overpass API](https://overpass-api.de/).
+- **Place search:** [Photon](https://photon.komoot.io/) (OpenStreetMap data).
 - **Sunrise, sunset, legal light:** [SunCalc](https://github.com/mourner/suncalc).
 - **Basemaps:** Esri World Imagery, USGS Topo, OpenStreetMap.
 
